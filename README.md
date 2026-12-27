@@ -59,6 +59,26 @@ For example to run all tests in docker with the local version of the test runner
 EXERCISM_GLEAM_LOCAL='true' ./bin/run-tests-in-docker.sh
 ```
 
+## Running a program
+
+A caller that runs one program several times builds it once, so building and running are two scripts.
+
+`./bin/build-program.sh <program-dir>` builds the Gleam modules in that folder, with `main.gleam` as the entry module.
+The folder holds `.gleam` files, and any Erlang files they use, with no Gleam project around them.
+The script makes a project named `program` inside the folder, with a copy of those files as its code and the packages from `packages/`, and builds it with `gleam build`.
+The compiler's errors and warnings go to the error output, with each file named as it is in the folder, and a program that doesn't compile gives an exit code other than 0.
+
+Gleam gives a function no way to learn the line it was called from.
+A library that needs the line can put `preprocess.escript` in the folder.
+After the code builds as it was written, the script runs `escript preprocess.escript <path to the copy of the code>`, and builds the program again from what the escript left there.
+
+`./bin/run-program.sh <program-dir>` runs the built program's `main.main` once, from that folder.
+The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named pipes before it starts the script.
+The program inherits them, and its library uses them to send each call to the caller and read the reply.
+The program's output, error output and exit code are its own.
+
+`./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
+
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
 [exercism]: https://exercism.io
