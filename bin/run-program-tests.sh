@@ -41,6 +41,7 @@ run_program() {
     moves=0
     while IFS="$(printf '\t')" read -r name line <&3; do
       echo "${name}:${line}" >> "${work_dir}/received"
+      case "${name}" in @*) continue ;; esac
       case "${name}" in
         can_move)
           if [ "${moves}" -lt 2 ]; then printf 'ok\ttrue\n' >&4; else printf 'ok\tfalse\n' >&4; fi
@@ -71,7 +72,7 @@ check() {
   fi
 }
 
-expected_calls="program_started:0 can_move:12 move:14 can_move:12 move:14 can_move:12 turn_left:7 "
+expected_calls="$(printf '@launched:tests.results_per_test\tprograms.stdout') program_started:0 can_move:12 move:14 can_move:12 move:14 can_move:12 turn_left:7 "
 
 echo "maze: one build, then three runs of it"
 build_program program-tests/maze
@@ -108,7 +109,7 @@ fi
 echo "does-not-compile: a run of a program that was never built"
 run_program 'ok'
 check "does-not-compile: run exit code" "${program_exit_code}" 1
-check "does-not-compile: calls" "${received}" ""
+check "does-not-compile: calls" "${received}" "$(printf '@launched:tests.results_per_test\tprograms.stdout') "
 
 if [ ${exit_code} -eq 0 ]; then
   echo "run-program tests passed"
