@@ -77,9 +77,43 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `programs.stdout` and `programs.stdout_per_line`, separated by tabs.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
+
+### The runner's modules
+
+The Erlang modules in `program/` are the runner's own code for a program.
+After `gleam build`, `bin/build-program.sh` compiles them into the program's `.worlds` folder, in the same Erlang that then uses them.
+
+Gleam compiles each module to Erlang abstract forms, which it keeps in `program/build/dev/erlang/program/_gleam_artefacts/main.abstr`.
+Every node of those forms holds the line of `main.gleam` it came from.
+`worlds_beam:rebuild/1` compiles them again with the runner's options, and writes the result over Gleam's `main.beam`.
+It turns off the `inline` option that Gleam asks for, because an inlined function leaves no frame on the stack.
+
+### Prints with their lines
+
+`bin/run-program.sh` runs the program with `program@@main:run(worlds_stdout)`, which is how `gleam run` starts `main`.
+`worlds_stdout:run/1` gives the program a group leader of its own.
+Every print on the BEAM is a message to the printing process's group leader, and the printer waits for the reply.
+This group leader sends the text on the calls pipe before it replies, so prints arrive in order with the world calls:
+
+```
+@stdout_written	5	Starting\n
+```
+
+The text goes to the pipe in place of the output.
+Processes the program spawns inherit the group leader.
+Requests that aren't prints, such as reading input, go to the original group leader.
+`worlds_stdout` calls the world's `interop_ffi:connect/0` first, so `program_started` comes before the first print.
+
+A print in the last position of a function leaves no frame on the stack, so the group leader can't learn the line from it.
+So `worlds_stdout:build/0` compiles `main.gleam`'s forms again with `worlds_stdout` as a parse transform.
+`io.println` and `io.print` compile to calls to `gleam_stdlib:println/1` and `gleam_stdlib:print/1`, and the transform turns each of those into a call to `worlds_stdout:print_at/4` with its line.
+A print passed as a function, as in `list.each(names, io.println)`, gets the line where it is passed.
+`print_at/4` keeps the line in the printing process's dictionary while the print runs, and the group leader reads it from there.
+A print the rewrite can't see, such as one from a library, is sent with an empty line.
+`io.println_error` and `echo` write to the error output, which isn't sent.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
