@@ -72,7 +72,9 @@ check() {
   fi
 }
 
-expected_calls="$(printf '@launched:tests.results_per_test\tprograms.stdout') program_started:0 can_move:12 move:14 can_move:12 move:14 can_move:12 turn_left:7 "
+launched="$(printf '@launched:tests.results_per_test\tprograms.stdout\tprograms.executed_lines')"
+# Each line of main.gleam that runs comes before the calls it makes.
+expected_calls="${launched} program_started:0 @line_started:5 @line_started:6 @line_started:12 can_move:12 @line_started:14 move:14 @line_started:15 @line_started:12 can_move:12 @line_started:14 move:14 @line_started:15 @line_started:12 can_move:12 @line_started:17 @line_started:7 turn_left:7 "
 
 echo "maze: one build, then three runs of it"
 build_program program-tests/maze
@@ -83,7 +85,7 @@ rm "${work_dir}"/program/*.gleam "${work_dir}"/program/*.erl "${work_dir}/progra
 rm -r "${work_dir}/program/program/src"
 
 run_program 'ok'
-check "maze, ok: calls" "${received}" "${expected_calls}"
+check "maze, ok: calls" "${received}" "${expected_calls}@line_started:8 "
 check "maze, ok: output" "${output}" "Starting Finished "
 check "maze, ok: exit code" "${program_exit_code}" 0
 
@@ -110,6 +112,19 @@ echo "does-not-compile: a run of a program that was never built"
 run_program 'ok'
 check "does-not-compile: run exit code" "${program_exit_code}" 1
 check "does-not-compile: calls" "${received}" ""
+
+echo "variables: each binding and each parameter is sent with its line"
+build_program program-tests/variables
+check "variables: build exit code" "${build_exit_code}" 0
+run_program 'ok'
+check "variables: calls" "${received}" "$(printf '%s ' "${launched}" program_started:0 @line_started:10 \
+  "$(printf '@variable_changed:20\tcount\t0')" @line_started:21 can_move:21 @line_started:23 move:23 @line_started:24 \
+  "$(printf '@variable_changed:20\tcount\t1')" @line_started:21 can_move:21 @line_started:23 move:23 @line_started:24 \
+  "$(printf '@variable_changed:20\tcount\t2')" @line_started:21 can_move:21 @line_started:26 \
+  "$(printf '@variable_changed:10\tsteps\t2')" @line_started:11 "$(printf '@variable_changed:11\tpoint\tPoint(2, 0)')" \
+  @line_started:12 @line_started:13 "$(printf '@variable_changed:13\tnumber\t7')" "$(printf '@variable_changed:12\tlabel\t"9"')" \
+  @line_started:16 @line_started:17 turn_left:17)"
+check "variables: output" "${output}" "9 "
 
 if [ ${exit_code} -eq 0 ]; then
   echo "run-program tests passed"
