@@ -77,9 +77,39 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `programs.stdout` and `programs.executed_lines`, separated by tabs.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
+
+### The runner's modules
+
+The Erlang modules in `program/` are the runner's own code for a program.
+Once Gleam has built the program, `bin/build-program.sh` compiles them into the program's `.worlds` folder, in the same Erlang that then uses them.
+
+Gleam compiles each module to Erlang abstract forms, which it keeps in `program/build/dev/erlang/program/_gleam_artefacts/main.abstr`.
+Every node of those forms holds the line of `main.gleam` it came from.
+`worlds_beam:rebuild/1` compiles them again with the runner's options, and writes the result over Gleam's `main.beam`.
+It turns off the `inline` option that Gleam asks for, because an inlined function leaves no frame on the stack.
+
+### Executed lines
+
+`bin/build-program.sh` builds the program as written first, so the compiler's errors and warnings describe the student's code.
+Then `worlds_trace:build/0` compiles `main.gleam`'s forms again with `worlds_trace` as a parse transform, which adds calls that send events:
+
+- `@line_started` before each expression of every body in `main.gleam`, unless the expression before it was on the same line.
+- `@variable_changed` after each `let` that binds a new variable, with the `let`'s line and the value as `string.inspect` writes it, such as `Point(1, 2)` or `"maze"`.
+- `@variable_changed` for a function's parameters, each on the line where it is named, before the function's first line.
+  The parameter of a `use` callback is named on the line of the `use`.
+- `@variable_changed` for the variables bound by a `case` clause's pattern or a `let assert`, on the clause's line.
+
+A variable has its name as in Gleam (`steps`), and a second `let steps` has the same name.
+Gleam's own variables, such as `_pipe`, and the functions Gleam adds for `echo` are left out.
+Nothing moves a line, and nothing is added after a body's last expression, so a recursive call in last position stays a tail call.
+If the traced compile fails, Gleam's own build stays, and `bin/run-program.sh` leaves `programs.executed_lines` out of `@launched`.
+
+`bin/run-program.sh` runs the program with `program@@main:run(worlds_trace)`, which is how `gleam run` starts `main`.
+`worlds_trace:main/0` opens the calls pipe once, as an ordinary file that any process can write to, and calls the world's `interop_ffi:connect/0` so that `program_started` comes before the first line.
+After 10,000 lines it sends `@lines_stopped` and the program carries on untraced.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
