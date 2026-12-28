@@ -77,9 +77,47 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `programs.stdout` and `programs.structured_errors`, separated by tabs.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
+
+### The runner's modules
+
+The Erlang modules in `program/` are the runner's own code for a program.
+After `gleam build`, `bin/build-program.sh` compiles them into the program's `.worlds` folder, in the same Erlang that then uses them.
+
+Gleam compiles each module to Erlang abstract forms, which it keeps in `program/build/dev/erlang/program/_gleam_artefacts/main.abstr`.
+Every node of those forms holds the line of `main.gleam` it came from.
+`worlds_beam:rebuild/1` compiles them again with the runner's options, and writes the result over Gleam's `main.beam`.
+It turns off the `inline` option that Gleam asks for, because an inlined function leaves no frame on the stack.
+
+### Errors as data
+
+`gleam build` has no machine-readable output, so if the build fails, `worlds_errors:compile_errors/1` reads the compiler's text and sends each error in `main.gleam` on the calls pipe:
+
+```
+@error_raised	compile	6	Unknown variable	The name `undefined_thing` is not in scope here.	file	main.gleam	start_column	14	end_column	28	raw	error: Unknown variable\n...
+```
+
+The type is the error's title, the message is the text after the source snippet, and `end_column` comes from the carets under the snippet.
+A "Syntax error" has the kind `syntax`, and the build sends only the first one.
+Other errors have the kind `compile`.
+An error in another file, or with no place in a file, stays only in the error output.
+
+If the build succeeds, `worlds_errors:build/0` compiles `main.gleam`'s forms again without type optimisation (`no_type_opt`).
+That optimisation turns a call the compiler can prove will fail into a tail call, so the callers' frames vanish from the stack.
+
+`bin/run-program.sh` runs the program with `program@@main:run(worlds_errors)`, which is how `gleam run` starts `main`.
+If the program crashes, `worlds_errors:run/1` sends `@error_raised` with the kind `runtime`, then one `@error_frame_added` for each frame of the stack in `main.gleam`, innermost first.
+Then it raises the error again, so Gleam prints it on the error output as it always does, and the program stops with exit code 1.
+
+- A `panic`, `todo`, `assert` or `let assert` has that as its type (`let_assert`), and its own message and line.
+- Any other error has the Erlang error's tag as its type (`badarith`, `undef`), Gleam's message for it, and the line of the innermost frame.
+- `raw` is the error as Gleam prints it, without the colours.
+- An anonymous function's frame is named after the function it is written in, such as `fn in main.check`.
+
+A call in the last position of a function leaves no frame, so its caller is missing from the stack.
+A crash in a process the program spawns is not sent.
 
 [test-runners]: https://github.com/exercism/docs/tree/main/building/tooling/test-runners
 [golden]: https://ro-che.info/articles/2017-12-04-golden-tests
