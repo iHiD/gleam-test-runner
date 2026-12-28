@@ -8,7 +8,9 @@
 
 # Output:
 # The compiler's errors and warnings on the error output, and its exit code.
-# The built program is left in the folder, as a Gleam project named "program".
+# The built program is left in the folder, as a Gleam project named "program",
+# and the runner's own modules from program/ in the folder's .worlds folder.
+# main.beam is built again with worlds_stdout, which gives each print its line.
 
 # Example:
 # ./bin/build-program.sh path/to/program/folder/
@@ -19,7 +21,7 @@ if [ -z "$1" ]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.stdout_per_line\n' > "${INTEROP_CALLS}"
 fi
 
 root_dir=$(dirname "$(dirname "$(realpath "$0")")")
@@ -28,7 +30,7 @@ project_dir="${program_dir}/program"
 
 # The folder holds Gleam modules and Erlang files with no project around them,
 # so the project is made here, with a copy of them as its code.
-rm -rf "${project_dir}"
+rm -rf "${project_dir}" "${program_dir}/.worlds"
 mkdir -p "${project_dir}/src" || exit 1
 for file in "${program_dir}"/*.gleam "${program_dir}"/*.erl; do
   if [ -f "${file}" ]; then
@@ -73,7 +75,23 @@ if [ -f "${program_dir}/preprocess.escript" ]; then
   build
   if [ ${exit_code} -ne 0 ]; then
     print_output
+    exit ${exit_code}
   fi
 fi
 
-exit ${exit_code}
+# The runner's modules are compiled into the folder's .worlds folder, in the
+# same Erlang that then uses them, which saves starting Erlang twice.
+# $1: the Erlang expression to evaluate once they are loaded
+runner() {
+  mkdir -p "${program_dir}/.worlds" || exit 1
+  (cd "${program_dir}" && WORLDS_RUNNER_DIR="${root_dir}" erl -noinput -eval '
+    Modules = filelib:wildcard(filename:join(os:getenv("WORLDS_RUNNER_DIR"), "program/*.erl")),
+    [{ok, _} = compile:file(Module, [{outdir, ".worlds"}, report]) || Module <- Modules],
+    true = code:add_patha(".worlds"),
+    '"$1"',
+    halt().') >&2
+}
+
+# If the second build of main.beam fails, the program runs as Gleam built it,
+# and its prints are sent with no line.
+runner 'worlds_stdout:build()' || exit 1

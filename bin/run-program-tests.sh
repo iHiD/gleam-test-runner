@@ -72,7 +72,8 @@ check() {
   fi
 }
 
-expected_calls="$(printf '@launched:tests.results_per_test\tprograms.stdout') program_started:0 can_move:12 move:14 can_move:12 move:14 can_move:12 turn_left:7 "
+# Each print reaches the pipe in order with the calls, with the line that printed it.
+expected_calls="$(printf '@launched:tests.results_per_test\tprograms.stdout\tprograms.stdout_per_line') program_started:0 $(printf '@stdout_written:5\tStarting\\n') can_move:12 move:14 can_move:12 move:14 can_move:12 turn_left:7 "
 
 echo "maze: one build, then three runs of it"
 build_program program-tests/maze
@@ -83,18 +84,18 @@ rm "${work_dir}"/program/*.gleam "${work_dir}"/program/*.erl "${work_dir}/progra
 rm -r "${work_dir}/program/program/src"
 
 run_program 'ok'
-check "maze, ok: calls" "${received}" "${expected_calls}"
-check "maze, ok: output" "${output}" "Starting Finished "
+check "maze, ok: calls" "${received}" "${expected_calls}$(printf '@stdout_written:8\tFinished\\n') "
+check "maze, ok: output" "${output}" ""
 check "maze, ok: exit code" "${program_exit_code}" 0
 
 run_program 'done'
 check "maze, done: calls" "${received}" "${expected_calls}"
-check "maze, done: output" "${output}" "Starting "
+check "maze, done: output" "${output}" ""
 check "maze, done: exit code" "${program_exit_code}" 0
 
 run_program 'error\tYou walked into a wall'
 check "maze, error: calls" "${received}" "${expected_calls}"
-check "maze, error: output" "${output}" "Starting "
+check "maze, error: output" "${output}" ""
 check "maze, error: exit code" "${program_exit_code}" 1
 
 echo "does-not-compile: the build fails and names the line"
@@ -110,6 +111,15 @@ echo "does-not-compile: a run of a program that was never built"
 run_program 'ok'
 check "does-not-compile: run exit code" "${program_exit_code}" 1
 check "does-not-compile: calls" "${received}" ""
+
+echo "prints: a captured print and a print in a function's last position have their lines"
+build_program program-tests/prints
+check "prints: build exit code" "${build_exit_code}" 0
+run_program 'ok'
+check "prints: calls" "${received}" "$(printf '%s ' "$(printf '@launched:tests.results_per_test\tprograms.stdout\tprograms.stdout_per_line')" program_started:0 \
+  "$(printf '@stdout_written:6\tone\\ttwo ')" move:7 "$(printf '@stdout_written:8\ta\\n')" "$(printf '@stdout_written:8\tb\\n')" \
+  "$(printf '@stdout_written:13\tlast\\n')")"
+check "prints: output" "${output}" ""
 
 if [ ${exit_code} -eq 0 ]; then
   echo "run-program tests passed"
