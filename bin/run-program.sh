@@ -11,6 +11,8 @@
 
 # Output:
 # The program's output, error output and exit code.
+# If INTEROP_CALLS is set, the program's prints go on the calls pipe as
+# @stdout_written, in place of the output.
 
 # Example:
 # INTEROP_CALLS=/tmp/calls INTEROP_REPLIES=/tmp/replies ./bin/run-program.sh path/to/program/folder/
@@ -24,15 +26,16 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\tprograms.stdout\n' >&9
+    printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.stdout_per_line\n' >&9
 fi
 
 cd "$1" || exit 1
 
-if [ ! -f program/build/dev/erlang/program/ebin/main.beam ]; then
+if [ ! -f program/build/dev/erlang/program/ebin/main.beam ] || [ ! -d .worlds ]; then
   echo "The program has not been built. Build it with bin/build-program.sh first." >&2
   exit 1
 fi
 
 # This is what `gleam run` starts, without the build tool in front of it.
-exec erl -pa program/build/dev/erlang/*/ebin -noinput -eval 'program@@main:run(main)'
+# worlds_stdout runs main:main/0 with a group leader that sends each print.
+exec erl -pa program/build/dev/erlang/*/ebin -pa .worlds -noinput -eval 'program@@main:run(worlds_stdout)'

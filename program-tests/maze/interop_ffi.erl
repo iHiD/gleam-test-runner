@@ -1,5 +1,5 @@
 -module(interop_ffi).
--export([exec/3]).
+-export([connect/0, exec/3]).
 
 exec(Name, Line, Args) ->
     Call = lists:join("\t", [Name, integer_to_binary(Line) | Args]),
@@ -9,8 +9,18 @@ exec(Name, Line, Args) ->
         {Ref, Value} -> Value
     end.
 
+%% Opens the pipes and sends program_started, if no call has done so yet.
+%% A runner that sends its own events on the calls pipe calls this before main,
+%% so that program_started comes first. It returns once program_started has its reply.
+connect() ->
+    Ref = make_ref(),
+    server() ! {self(), Ref, connect},
+    receive
+        {Ref, ok} -> ok
+    end.
+
 %% One process holds both pipes, because only the process that opens a raw file can use it.
-%% Gleam runs no code before main, so the first call starts that process.
+%% Gleam runs no code before main, so the first call or connect/0 starts that process.
 server() ->
     case whereis(?MODULE) of
         undefined ->
@@ -39,6 +49,8 @@ open() ->
 
 serve(Calls, Replies) ->
     receive
+        {From, Ref, connect} ->
+            From ! {Ref, ok};
         {From, Ref, Call} ->
             From ! {Ref, request(Calls, Replies, Call)}
     end,
