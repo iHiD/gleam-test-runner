@@ -8,7 +8,10 @@
 
 # Output:
 # The compiler's errors and warnings on the error output, and its exit code.
-# The built program is left in the folder, as a Gleam project named "program".
+# The built program is left in the folder, as a Gleam project named "program",
+# and the runner's own modules from program/ in the folder's .worlds folder.
+# If INTEROP_CALLS is set, each error in main.gleam is also sent on the calls
+# pipe as @error_raised.
 
 # Example:
 # ./bin/build-program.sh path/to/program/folder/
@@ -18,8 +21,11 @@ if [ -z "$1" ]; then
   exit 1
 fi
 
+# The build keeps this end of the calls pipe open, so a caller that reads the
+# pipe until it closes also reads the errors sent after this line.
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    exec 9> "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.structured_errors\n' >&9
 fi
 
 root_dir=$(dirname "$(dirname "$(realpath "$0")")")
@@ -28,7 +34,7 @@ project_dir="${program_dir}/program"
 
 # The folder holds Gleam modules and Erlang files with no project around them,
 # so the project is made here, with a copy of them as its code.
-rm -rf "${project_dir}"
+rm -rf "${project_dir}" "${program_dir}/.worlds"
 mkdir -p "${project_dir}/src" || exit 1
 for file in "${program_dir}"/*.gleam "${program_dir}"/*.erl; do
   if [ -f "${file}" ]; then
@@ -57,10 +63,35 @@ print_output() {
   fi
 }
 
+# The runner's modules are compiled into the folder's .worlds folder, in the
+# same Erlang that then uses them, which saves starting Erlang twice.
+# $1: the Erlang expression to evaluate once they are loaded
+runner() {
+  mkdir -p "${program_dir}/.worlds" || exit 1
+  (cd "${program_dir}" && WORLDS_RUNNER_DIR="${root_dir}" erl -noinput -eval '
+    Modules = filelib:wildcard(filename:join(os:getenv("WORLDS_RUNNER_DIR"), "program/*.erl")),
+    [{ok, _} = compile:file(Module, [{outdir, ".worlds"}, report]) || Module <- Modules],
+    true = code:add_patha(".worlds"),
+    '"$1"',
+    halt().') >&2
+}
+
+# Sends the errors in the compiler's output on the calls pipe, and stops.
+# The runner's modules are left in .worlds, with no main.beam beside them,
+# so bin/run-program.sh still refuses to run the program.
+fail() {
+  if [ -n "${INTEROP_CALLS:-}" ]; then
+    mkdir -p "${program_dir}/.worlds" || exit 1
+    print_output 2> "${program_dir}/.worlds/build-output"
+    runner 'worlds_errors:compile_errors(".worlds/build-output")'
+  fi
+  exit ${exit_code}
+}
+
 build
 print_output
 if [ ${exit_code} -ne 0 ]; then
-  exit ${exit_code}
+  fail
 fi
 
 # Gleam gives a function no way to learn the line it was called from.
@@ -73,7 +104,11 @@ if [ -f "${program_dir}/preprocess.escript" ]; then
   build
   if [ ${exit_code} -ne 0 ]; then
     print_output
+    fail
   fi
 fi
 
-exit ${exit_code}
+# main.beam is built again without type optimisation, which would remove
+# the callers' frames from the stack of a call that the compiler can prove
+# will fail.
+runner 'worlds_errors:build()' || exit 1
