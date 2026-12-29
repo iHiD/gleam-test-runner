@@ -13,6 +13,9 @@
 # The program's output, error output and exit code.
 # If INTEROP_CALLS is set, each line of main.gleam that runs is also sent on the
 # calls pipe as @line_started, and each variable it binds as @variable_changed.
+# The program's prints go on the calls pipe as @stdout_written, in place of the
+# output. If the program crashes, the error is sent as @error_raised, with an
+# @error_frame_added for each frame in main.gleam.
 
 # Example:
 # INTEROP_CALLS=/tmp/calls INTEROP_REPLIES=/tmp/replies ./bin/run-program.sh path/to/program/folder/
@@ -28,9 +31,9 @@ fi
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
     if [ -f "$1/.worlds/untraced" ]; then
-        printf '@launched\ttests.results_per_test\tprograms.stdout\n' >&9
+        printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.structured_errors\tprograms.stdout_per_line\n' >&9
     else
-        printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.executed_lines\n' >&9
+        printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.structured_errors\tprograms.executed_lines\tprograms.stdout_per_line\n' >&9
     fi
 fi
 
@@ -42,5 +45,5 @@ if [ ! -f program/build/dev/erlang/program/ebin/main.beam ] || [ ! -d .worlds ];
 fi
 
 # This is what `gleam run` starts, without the build tool in front of it.
-# worlds_trace opens the calls pipe for the line events, then runs main:main/0.
-exec erl -pa program/build/dev/erlang/*/ebin -pa .worlds -noinput -eval 'program@@main:run(worlds_trace)'
+# worlds_main runs main:main/0 inside worlds_trace, worlds_stdout and worlds_errors.
+exec erl -pa program/build/dev/erlang/*/ebin -pa .worlds -noinput -eval 'program@@main:run(worlds_main)'

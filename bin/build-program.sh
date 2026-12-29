@@ -10,7 +10,10 @@
 # The compiler's errors and warnings on the error output, and its exit code.
 # The built program is left in the folder, as a Gleam project named "program",
 # and the runner's own modules from program/ in the folder's .worlds folder.
-# main.beam is built again with worlds_trace, which sends each line that runs.
+# If INTEROP_CALLS is set, each error in main.gleam is also sent on the calls
+# pipe as @error_raised.
+# main.beam is built again with worlds_trace, which sends each line that runs,
+# and worlds_stdout, which gives each print its line.
 
 # Example:
 # ./bin/build-program.sh path/to/program/folder/
@@ -20,8 +23,11 @@ if [ -z "$1" ]; then
   exit 1
 fi
 
+# The build keeps this end of the calls pipe open, so a caller that reads the
+# pipe until it closes also reads the errors sent after this line.
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
+    exec 9> "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\tprograms.stdout\tprograms.structured_errors\tprograms.executed_lines\tprograms.stdout_per_line\n' >&9
 fi
 
 root_dir=$(dirname "$(dirname "$(realpath "$0")")")
@@ -59,26 +65,6 @@ print_output() {
   fi
 }
 
-build
-print_output
-if [ ${exit_code} -ne 0 ]; then
-  exit ${exit_code}
-fi
-
-# Gleam gives a function no way to learn the line it was called from.
-# A library that needs the line can put preprocess.escript in the folder.
-# It gets the path of the copy of the code and changes the copy, and the
-# program is built again. The first build was of the code as it was written,
-# so its errors and warnings are the ones that were printed.
-if [ -f "${program_dir}/preprocess.escript" ]; then
-  escript "${program_dir}/preprocess.escript" "${project_dir}/src" >&2 || exit 1
-  build
-  if [ ${exit_code} -ne 0 ]; then
-    print_output
-    exit ${exit_code}
-  fi
-fi
-
 # The runner's modules are compiled into the folder's .worlds folder, in the
 # same Erlang that then uses them, which saves starting Erlang twice.
 # $1: the Erlang expression to evaluate once they are loaded
@@ -92,6 +78,39 @@ runner() {
     halt().') >&2
 }
 
-# The traced build of main.beam leaves .worlds/untraced if it fails, and then
-# the program runs as Gleam built it.
-runner 'worlds_trace:build()' || exit 1
+# Sends the errors in the compiler's output on the calls pipe, and stops.
+# The runner's modules are left in .worlds, with no main.beam beside them,
+# so bin/run-program.sh still refuses to run the program.
+fail() {
+  if [ -n "${INTEROP_CALLS:-}" ]; then
+    mkdir -p "${program_dir}/.worlds" || exit 1
+    print_output 2> "${program_dir}/.worlds/build-output"
+    runner 'worlds_errors:compile_errors(".worlds/build-output")'
+  fi
+  exit ${exit_code}
+}
+
+build
+print_output
+if [ ${exit_code} -ne 0 ]; then
+  fail
+fi
+
+# Gleam gives a function no way to learn the line it was called from.
+# A library that needs the line can put preprocess.escript in the folder.
+# It gets the path of the copy of the code and changes the copy, and the
+# program is built again. The first build was of the code as it was written,
+# so its errors and warnings are the ones that were printed.
+if [ -f "${program_dir}/preprocess.escript" ]; then
+  escript "${program_dir}/preprocess.escript" "${project_dir}/src" >&2 || exit 1
+  build
+  if [ ${exit_code} -ne 0 ]; then
+    print_output
+    fail
+  fi
+fi
+
+# main.beam is built again with both parse transforms, and without type
+# optimisation. If that fails, it is built without worlds_trace, and
+# .worlds/untraced tells bin/run-program.sh the program runs untraced.
+runner 'worlds_main:build()' || exit 1
